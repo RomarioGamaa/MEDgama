@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "MEDgama",
+    "slug": "medgama",
+    "scheme": "medgama",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#0284C7"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.medgama.app"
+    },
+    "android": {
+      "package": "com.medgama.app",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "backgroundColor": "#0284C7",
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundImage": "./assets/adaptive-icon.png"
+      },
+      "permissions": [
+        "RECEIVE_BOOT_COMPLETED",
+        "SCHEDULE_EXACT_ALARM",
+        "POST_NOTIFICATIONS",
+        "VIBRATE"
+      ],
+      "allowBackup": false,
+      "usesCleartextTraffic": false,
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#0284C7"
+        }
+      ]
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

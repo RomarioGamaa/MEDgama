@@ -207,6 +207,10 @@ CREATE POLICY "Acesso individual logs" ON public.stock_logs
 
 CREATE POLICY "Acesso individual agenda" ON public.appointments
   FOR ALL USING (auth.uid() = user_id);
+
+-- Migração opcional para frequências periódicas (semanal, mensal, trimestral)
+ALTER TABLE public.medicines ADD COLUMN IF NOT EXISTS frequency TEXT DEFAULT 'daily';
+ALTER TABLE public.medicines ADD COLUMN IF NOT EXISTS start_date TEXT;
 ```
 
 ---

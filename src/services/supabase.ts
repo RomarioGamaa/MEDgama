@@ -2,50 +2,96 @@ import { createClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
+import { makeRedirectUri } from 'expo-auth-session';
 import * as Linking from 'expo-linking';
 import { AuthUser } from '../types';
 
 WebBrowser.maybeCompleteAuthSession();
 
-// Lê variáveis de ambiente do Expo
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://demo.supabase.co';
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'demo-anon-key';
+// Leitura limpa das variáveis de ambiente do Expo
+const rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+const rawKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+
+export const supabaseUrl = rawUrl.trim();
+export const supabaseAnonKey = rawKey.trim();
 
 export const isSupabaseConfigured =
   Boolean(supabaseUrl) &&
   Boolean(supabaseAnonKey) &&
+  supabaseUrl.startsWith('http') &&
   !supabaseUrl.includes('demo.supabase.co') &&
   supabaseAnonKey !== 'demo-anon-key';
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    storage: AsyncStorage,
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: Platform.OS === 'web',
-  },
-});
+export const supabase = createClient(
+  isSupabaseConfigured ? supabaseUrl : 'https://placeholder.supabase.co',
+  isSupabaseConfigured ? supabaseAnonKey : 'placeholder-anon-key',
+  {
+    auth: {
+      storage: AsyncStorage,
+      autoRefreshToken: true,
+      persistSession: true,
+      detectSessionInUrl: Platform.OS === 'web',
+    },
+  }
+);
 
-const GUEST_STORAGE_KEY = 'medgama_guest_user';
+export const GUEST_STORAGE_KEY = 'medgama_guest_user';
+
+function mapSupabaseUser(user: any): AuthUser {
+  return {
+    id: user.id,
+    email: user.email || '',
+    name: user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0],
+    avatarUrl: user.user_metadata?.avatar_url || user.user_metadata?.picture,
+    isGuest: false,
+  };
+}
+
+function extractAuthParamsFromUrl(url: string): {
+  code: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+  errorDescription: string | null;
+} {
+  try {
+    const parsed = new URL(url);
+    const hashParams = new URLSearchParams(parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash);
+    const queryParams = parsed.searchParams;
+
+    return {
+      code: queryParams.get('code') || hashParams.get('code'),
+      accessToken: hashParams.get('access_token') || queryParams.get('access_token'),
+      refreshToken: hashParams.get('refresh_token') || queryParams.get('refresh_token'),
+      errorDescription:
+        queryParams.get('error_description') ||
+        hashParams.get('error_description') ||
+        queryParams.get('error') ||
+        hashParams.get('error'),
+    };
+  } catch {
+    return { code: null, accessToken: null, refreshToken: null, errorDescription: null };
+  }
+}
 
 export const AuthService = {
-  // Retorna usuário logado (seja via Supabase ou Convidado Offline)
+  // Retorna usuário logado real do Supabase ou sessão offline de convidado
   async getCurrentUser(): Promise<AuthUser | null> {
     try {
       if (isSupabaseConfigured) {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+          return mapSupabaseUser(session.user);
+        }
+
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
-          return {
-            id: user.id,
-            email: user.email || '',
-            name: user.user_metadata?.full_name || user.email?.split('@')[0],
-            avatarUrl: user.user_metadata?.avatar_url,
-            isGuest: false,
-          };
+          await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+          return mapSupabaseUser(user);
         }
       }
 
-      // Checa sessão local de convidado ou login offline
+      // Checa sessão local de convidado se não houver usuário Supabase ativo
       const guestData = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
       if (guestData) {
         return JSON.parse(guestData);
@@ -57,162 +103,206 @@ export const AuthService = {
     }
   },
 
-  // Cadastro por e-mail e senha
+  // Cadastro real por e-mail e senha no Supabase
   async signUp(email: string, password: string, name?: string): Promise<{ user: AuthUser | null; error?: string }> {
     try {
-      if (isSupabaseConfigured) {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { full_name: name || email.split('@')[0] },
+      if (!isSupabaseConfigured) {
+        return {
+          user: null,
+          error: 'Supabase não configurado. Verifique as variáveis EXPO_PUBLIC_SUPABASE_URL e EXPO_PUBLIC_SUPABASE_ANON_KEY no arquivo .env.',
+        };
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { full_name: name?.trim() || email.split('@')[0] },
+        },
+      });
+
+      if (error) {
+        return { user: null, error: error.message };
+      }
+
+      if (data.user) {
+        const u = mapSupabaseUser({
+          ...data.user,
+          user_metadata: {
+            ...data.user.user_metadata,
+            full_name: name?.trim() || data.user.user_metadata?.full_name || email.split('@')[0],
           },
         });
-
-        if (error) return { user: null, error: error.message };
-        if (data.user) {
-          const u: AuthUser = {
-            id: data.user.id,
-            email: data.user.email || email,
-            name: name || email.split('@')[0],
-            isGuest: false,
-          };
-          await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
-          return { user: u };
-        }
+        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+        return { user: u };
       }
 
-      // Modo local / demonstração
-      const u: AuthUser = {
-        id: `user-${Date.now()}`,
-        email,
-        name: name || email.split('@')[0],
-        isGuest: false,
-      };
-      await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(u));
-      return { user: u };
+      return { user: null, error: 'Não foi possível concluir o cadastro.' };
     } catch (e: any) {
-      return { user: null, error: e.message || 'Erro ao criar conta.' };
+      return { user: null, error: e.message || 'Erro ao criar conta no Supabase.' };
     }
   },
 
-  // Login por e-mail e senha
+  // Login real por e-mail e senha no Supabase
   async signIn(email: string, password: string): Promise<{ user: AuthUser | null; error?: string }> {
     try {
-      if (isSupabaseConfigured) {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-
-        if (error) return { user: null, error: error.message };
-        if (data.user) {
-          const u: AuthUser = {
-            id: data.user.id,
-            email: data.user.email || email,
-            name: data.user.user_metadata?.full_name || email.split('@')[0],
-            avatarUrl: data.user.user_metadata?.avatar_url,
-            isGuest: false,
-          };
-          await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
-          return { user: u };
-        }
+      if (!isSupabaseConfigured) {
+        return {
+          user: null,
+          error: 'Supabase não configurado. Verifique as variáveis EXPO_PUBLIC_SUPABASE_URL e EXPO_PUBLIC_SUPABASE_ANON_KEY no arquivo .env.',
+        };
       }
 
-      // Modo local / demonstração
-      const u: AuthUser = {
-        id: `user-${Date.now()}`,
-        email,
-        name: email.split('@')[0],
-        isGuest: false,
-      };
-      await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(u));
-      return { user: u };
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (error) {
+        return { user: null, error: error.message };
+      }
+
+      if (data.user) {
+        const u = mapSupabaseUser(data.user);
+        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+        return { user: u };
+      }
+
+      return { user: null, error: 'Credenciais inválidas.' };
     } catch (e: any) {
-      return { user: null, error: e.message || 'Erro ao realizar login.' };
+      return { user: null, error: e.message || 'Erro ao realizar login no Supabase.' };
     }
   },
 
-  // Conectar com Google (OAuth)
-  async signInWithGoogle(): Promise<{ user: AuthUser | null; error?: string }> {
+  // Autenticação Real com Google (OAuth via Supabase) para Web e Mobile
+  async signInWithGoogle(): Promise<{ user: AuthUser | null; error?: string; pendingRedirect?: boolean }> {
     try {
-      if (isSupabaseConfigured) {
-        const redirectUrl = Linking.createURL('auth/callback');
-
-        if (Platform.OS === 'web') {
-          const { error } = await supabase.auth.signInWithOAuth({
-            provider: 'google',
-            options: {
-              redirectTo: window.location.origin,
-            },
-          });
-          if (error) return { user: null, error: error.message };
-          return { user: null };
-        } else {
-          const { data, error } = await supabase.auth.signInWithOAuth({
-            provider: 'google',
-            options: {
-              redirectTo: redirectUrl,
-              skipBrowserRedirect: true,
-            },
-          });
-
-          if (error) return { user: null, error: error.message };
-
-          if (data?.url) {
-            const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUrl);
-            if (result.type === 'success' && result.url) {
-              // Extrai tokens da URL de retorno
-              const params = new URL(result.url).searchParams;
-              const accessToken = params.get('access_token');
-              const refreshToken = params.get('refresh_token');
-
-              if (accessToken && refreshToken) {
-                const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
-                  access_token: accessToken,
-                  refresh_token: refreshToken,
-                });
-
-                if (sessionError) return { user: null, error: sessionError.message };
-                if (sessionData.user) {
-                  return {
-                    user: {
-                      id: sessionData.user.id,
-                      email: sessionData.user.email || '',
-                      name: sessionData.user.user_metadata?.full_name || 'Usuário Google',
-                      avatarUrl: sessionData.user.user_metadata?.avatar_url,
-                      isGuest: false,
-                    },
-                  };
-                }
-              }
-            }
-          }
-        }
+      if (!isSupabaseConfigured) {
+        return {
+          user: null,
+          error: 'Supabase não configurado. Configure as chaves de conexão com o Supabase no .env.',
+        };
       }
 
-      // Modo demonstração
-      const u: AuthUser = {
-        id: `google-${Date.now()}`,
-        email: 'usuario.google@medgama.com',
-        name: 'Usuário Google',
-        isGuest: false,
-      };
-      await AsyncStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(u));
-      return { user: u };
+      if (Platform.OS === 'web') {
+        const redirectTo = typeof window !== 'undefined' ? window.location.origin : '';
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo,
+            queryParams: {
+              access_type: 'offline',
+              prompt: 'select_account',
+            },
+          },
+        });
+        if (error) {
+          return { user: null, error: error.message };
+        }
+        // Redirecionamento em andamento; sessão será capturada automaticamente ao retornar para o origin
+        return { user: null, pendingRedirect: true };
+      }
+
+      // Android / iOS: usa expo-auth-session (makeRedirectUri) + expo-web-browser
+      const redirectTo = makeRedirectUri({
+        scheme: 'medgama',
+        path: 'auth/callback',
+      });
+
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+          queryParams: {
+            access_type: 'offline',
+            prompt: 'select_account',
+          },
+        },
+      });
+
+      if (error) {
+        return { user: null, error: error.message };
+      }
+
+      if (!data?.url) {
+        return { user: null, error: 'Não foi possível obter a URL de autenticação do Google.' };
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+
+      if (result.type === 'success' && result.url) {
+        const { code, accessToken, refreshToken, errorDescription } = extractAuthParamsFromUrl(result.url);
+
+        if (errorDescription) {
+          return { user: null, error: decodeURIComponent(errorDescription) };
+        }
+
+        if (code) {
+          const { data: sessionData, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+          if (exchangeError) {
+            return { user: null, error: exchangeError.message };
+          }
+          if (sessionData.user) {
+            await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+            return { user: mapSupabaseUser(sessionData.user) };
+          }
+        }
+
+        if (accessToken && refreshToken) {
+          const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (sessionError) {
+            return { user: null, error: sessionError.message };
+          }
+          if (sessionData.user) {
+            await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+            return { user: mapSupabaseUser(sessionData.user) };
+          }
+        }
+
+        // Fallback: verifica se a sessão já foi estabelecida no cliente
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+          return { user: mapSupabaseUser(session.user) };
+        }
+
+        return { user: null, error: 'Sessão não retornada pelo provedor Google.' };
+      }
+
+      if (result.type === 'cancel' || result.type === 'dismiss') {
+        return { user: null, error: 'Login com Google cancelado pelo usuário.' };
+      }
+
+      return { user: null, error: 'Não foi possível concluir a autenticação com o Google.' };
     } catch (e: any) {
       return { user: null, error: e.message || 'Erro na autenticação com Google.' };
     }
   },
 
-  // Recuperação de senha
+  // Recuperação de senha real via Supabase
   async resetPassword(email: string): Promise<{ success: boolean; error?: string }> {
     try {
-      if (isSupabaseConfigured) {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: Linking.createURL('auth/reset-password'),
-        });
-        if (error) return { success: false, error: error.message };
+      if (!isSupabaseConfigured) {
+        return {
+          success: false,
+          error: 'Supabase não configurado. Verifique as credenciais no .env.',
+        };
+      }
+
+      const redirectUrl = Platform.OS === 'web'
+        ? (typeof window !== 'undefined' ? window.location.origin : '')
+        : Linking.createURL('auth/reset-password');
+
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: redirectUrl,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
       }
       return { success: true };
     } catch (e: any) {
@@ -220,7 +310,7 @@ export const AuthService = {
     }
   },
 
-  // Continuar offline como convidado
+  // Continuar offline como convidado (armazenamento local)
   async continueAsGuest(): Promise<AuthUser> {
     const guestUser: AuthUser = {
       id: 'local-guest',
@@ -232,15 +322,30 @@ export const AuthService = {
     return guestUser;
   },
 
-  // Logout
+  // Sair da conta de forma limpa
   async signOut(): Promise<void> {
     try {
       if (isSupabaseConfigured) {
         await supabase.auth.signOut();
       }
-      await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
     } catch (e) {
-      console.warn('Erro ao sair:', e);
+      console.warn('Erro ao sair do Supabase:', e);
+    }
+
+    try {
+      await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+      if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && (key.startsWith('sb-') || key.includes('supabase') || key.includes('medgama_guest'))) {
+            keysToRemove.push(key);
+          }
+        }
+        keysToRemove.forEach(k => localStorage.removeItem(k));
+      }
+    } catch (e) {
+      console.warn('Erro ao limpar dados locais no logout:', e);
     }
   },
 };

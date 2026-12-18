@@ -1,6 +1,12 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { Medicine, Appointment } from '../types';
+import {
+  resolveMedicineFrequency,
+  getNextMedicineOccurrences,
+  getTodayDateString,
+  parseYMDToLocalDate,
+} from '../utils/helpers';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -61,6 +67,9 @@ export const NotificationService = {
     try {
       if (!medicine.active) return;
 
+      const freq = resolveMedicineFrequency(medicine);
+      const now = new Date();
+
       for (const timeStr of medicine.schedules) {
         const [hStr, mStr] = timeStr.split(':');
         const hour = parseInt(hStr, 10);
@@ -68,6 +77,48 @@ export const NotificationService = {
 
         if (isNaN(hour) || isNaN(minute)) continue;
 
+        if (freq === 'weekly' || freq === 'monthly' || freq === 'quarterly') {
+          // Agenda as próximas ocorrências exatas conforme data de início e ciclo
+          const occCount = freq === 'weekly' ? 8 : freq === 'monthly' ? 6 : 4;
+          const nextDates = getNextMedicineOccurrences(medicine, occCount, getTodayDateString());
+
+          for (const dateStr of nextDates) {
+            const parsed = parseYMDToLocalDate(dateStr);
+            if (!parsed) continue;
+            const triggerDate = new Date(
+              parsed.getFullYear(),
+              parsed.getMonth(),
+              parsed.getDate(),
+              hour,
+              minute,
+              0
+            );
+            if (triggerDate <= now) continue;
+
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: `💊 MEDgama: Hora de ${medicine.name}`,
+                body: `Dose: ${medicine.doseQuantity || 1} ${medicine.unit} (${medicine.dosage}). ${
+                  medicine.instructions ? medicine.instructions : ''
+                }`,
+                sound: 'default',
+                data: {
+                  medicineId: medicine.id,
+                  medicineName: medicine.name,
+                  time: timeStr,
+                  date: dateStr,
+                },
+              },
+              trigger: {
+                date: triggerDate,
+                channelId: 'medgama-reminders',
+              },
+            });
+          }
+          continue;
+        }
+
+        // Frequência diária ou intervalada (ciclo de 24h)
         await Notifications.scheduleNotificationAsync({
           content: {
             title: `💊 MEDgama: Hora de ${medicine.name}`,

@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -16,6 +15,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { AuthService } from '../services/supabase';
 import { MigrationService } from '../services/migration';
 import { AuthUser } from '../types';
+import { showPlatformAlert } from '../utils/platformAlert';
 
 interface AuthModalProps {
   visible: boolean;
@@ -33,6 +33,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleFinishAuth = async (user: AuthUser) => {
@@ -62,10 +63,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const res = await AuthService.resetPassword(email.trim());
       setIsLoading(false);
       if (res.success) {
-        Alert.alert(
+        showPlatformAlert(
           'E-mail Enviado!',
           'Enviamos um link para você redefinir sua senha. Verifique sua caixa de entrada e spam.',
-          [{ text: 'OK', onPress: () => setMode('login') }]
+          () => setMode('login')
         );
       } else {
         setErrorMessage(res.error || 'Erro ao solicitar recuperação de senha.');
@@ -100,16 +101,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleGoogleLogin = async () => {
-    setIsLoading(true);
+    setIsGoogleLoading(true);
     setErrorMessage(null);
     const res = await AuthService.signInWithGoogle();
     if (res.user) {
+      setIsGoogleLoading(false);
       await handleFinishAuth(res.user);
+    } else if (res.pendingRedirect) {
+      // Na Web o navegador está redirecionando para a página do Google
+      return;
     } else if (res.error) {
-      setIsLoading(false);
+      setIsGoogleLoading(false);
       setErrorMessage(res.error);
     } else {
-      setIsLoading(false);
+      setIsGoogleLoading(false);
     }
   };
 
@@ -120,6 +125,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     onAuthSuccess(guest, 0);
     onClose();
   };
+
+  const busy = isLoading || isGoogleLoading;
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -250,9 +257,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             {/* Botão Principal de Ação */}
             <TouchableOpacity
-              style={[styles.primaryBtn, isLoading && styles.btnDisabled]}
+              style={[styles.primaryBtn, busy && styles.btnDisabled]}
               onPress={handleSubmit}
-              disabled={isLoading}
+              disabled={busy}
               activeOpacity={0.8}
             >
               {isLoading ? (
@@ -275,20 +282,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                 {/* Botão Google */}
                 <TouchableOpacity
-                  style={styles.googleBtn}
+                  style={[styles.googleBtn, busy && styles.btnDisabled]}
                   onPress={handleGoogleLogin}
-                  disabled={isLoading}
+                  disabled={busy}
                   activeOpacity={0.8}
                 >
-                  <MaterialCommunityIcons name="google" size={20} color="#EA4335" />
-                  <Text style={styles.googleBtnText}>Conectar com Google</Text>
+                  {isGoogleLoading ? (
+                    <>
+                      <ActivityIndicator color="#0284C7" size="small" />
+                      <Text style={styles.googleBtnText}>Conectando com Google...</Text>
+                    </>
+                  ) : (
+                    <>
+                      <MaterialCommunityIcons name="google" size={20} color="#EA4335" />
+                      <Text style={styles.googleBtnText}>Conectar com Google</Text>
+                    </>
+                  )}
                 </TouchableOpacity>
 
                 {/* Continuar como convidado offline */}
                 <TouchableOpacity
                   style={styles.guestBtn}
                   onPress={handleGuestMode}
-                  disabled={isLoading}
+                  disabled={busy}
                 >
                   <MaterialCommunityIcons name="cellphone-check" size={16} color="#64748B" />
                   <Text style={styles.guestBtnText}>Continuar sem login (Uso Offline)</Text>
@@ -356,6 +372,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
     justifyContent: 'center',
     alignItems: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   tabContainer: {
     flexDirection: 'row',
@@ -474,6 +491,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 5,
     elevation: 3,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   btnDisabled: {
     opacity: 0.7,
@@ -509,6 +527,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 12,
     gap: 10,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   googleBtnText: {
     color: '#1E293B',
@@ -522,6 +541,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     marginTop: 8,
     gap: 6,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   guestBtnText: {
     color: '#64748B',

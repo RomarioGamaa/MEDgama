@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   TextInput,
   ScrollView,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Switch,
@@ -15,6 +14,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Appointment, AppointmentType } from '../types';
 import { Sanitizer } from '../security/sanitizer';
+import { showPlatformAlert } from '../utils/platformAlert';
 
 interface AppointmentModalProps {
   visible: boolean;
@@ -74,19 +74,19 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     const cleanedLocation = Sanitizer.cleanText(location, 120);
 
     if (!cleanedTitle) {
-      Alert.alert('Campo Obrigatório', 'Por favor informe o nome do exame ou especialidade médica.');
+      showPlatformAlert('Campo Obrigatório', 'Por favor informe o nome do exame ou especialidade médica.');
       return;
     }
     if (!cleanedLocation) {
-      Alert.alert('Campo Obrigatório', 'Por favor informe o local (clínica, hospital ou UBS).');
+      showPlatformAlert('Campo Obrigatório', 'Por favor informe o local (clínica, hospital ou UBS).');
       return;
     }
     if (!Sanitizer.isValidDate(date)) {
-      Alert.alert('Data Inválida', 'Informe a data no formato AAAA-MM-DD (ex: 2026-12-15).');
+      showPlatformAlert('Data Inválida', 'Informe a data no formato AAAA-MM-DD (ex: 2026-12-15).');
       return;
     }
     if (!Sanitizer.isValidTime(time)) {
-      Alert.alert('Horário Inválido', 'Informe o horário no formato HH:mm (ex: 09:30).');
+      showPlatformAlert('Horário Inválido', 'Informe o horário no formato HH:mm (ex: 09:30).');
       return;
     }
 

@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   TextInput,
   Alert,
+  Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Medicine } from '../types';
-import { MEDICINE_TYPES, calculateDaysRemaining } from '../utils/helpers';
+import { MEDICINE_TYPES, calculateDaysRemaining, getFrequencyLabel } from '../utils/helpers';
+import { confirmPlatformAction } from '../utils/platformAlert';
 
 interface MedicineListProps {
   medicines: Medicine[];
@@ -49,17 +51,12 @@ export const MedicineList: React.FC<MedicineListProps> = ({
   };
 
   const confirmDelete = (med: Medicine) => {
-    Alert.alert(
+    confirmPlatformAction(
       'Excluir Medicamento',
-      `Tem certeza que deseja excluir ${med.name}? O histórico de movimentações anteriores será mantido.`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Excluir',
-          style: 'destructive',
-          onPress: () => onDeleteMedicine(med.id),
-        },
-      ]
+      `Deseja realmente excluir "${med.name}"? O histórico de movimentações anteriores será mantido.`,
+      () => onDeleteMedicine(med.id),
+      'Excluir',
+      true
     );
   };
 
@@ -242,10 +239,12 @@ export const MedicineList: React.FC<MedicineListProps> = ({
                   </Text>
                 </View>
 
-                {/* Horários */}
+                {/* Horários e Frequência */}
                 {med.schedules && med.schedules.length > 0 && (
                   <View style={styles.schedulesWrap}>
-                    <Text style={styles.schedulesLabel}>Lembretes:</Text>
+                    <Text style={styles.schedulesLabel}>
+                      Lembretes ({getFrequencyLabel(med)}):
+                    </Text>
                     <View style={styles.schedulesRow}>
                       {med.schedules.map(t => (
                         <View key={t} style={styles.timeBadge}>
@@ -286,9 +285,11 @@ export const MedicineList: React.FC<MedicineListProps> = ({
                   <TouchableOpacity
                     style={styles.deleteActionBtn}
                     onPress={() => confirmDelete(med)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     activeOpacity={0.7}
+                    accessibilityLabel={`Excluir ${med.name}`}
                   >
-                    <MaterialCommunityIcons name="trash-can-outline" size={16} color="#EF4444" />
+                    <MaterialCommunityIcons name="trash-can-outline" size={18} color="#EF4444" />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -599,11 +600,15 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   deleteActionBtn: {
-    width: 36,
+    width: 40,
+    minHeight: 36,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FEE2E2',
     borderRadius: 8,
+    zIndex: 10,
+    elevation: 2,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   fab: {
     position: 'absolute',
@@ -620,6 +625,8 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 8,
     elevation: 6,
+    zIndex: 20,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   fabText: {
     color: '#FFFFFF',

@@ -2,6 +2,8 @@ export type MedicineType = 'pill' | 'capsule' | 'drops' | 'liquid' | 'injection'
 
 export type MedicineOrigin = 'sus' | 'popular' | 'private' | 'other';
 
+export type MedicineFrequency = 'daily' | 'interval' | 'weekly' | 'monthly' | 'quarterly';
+
 export interface Medicine {
   id: string;
   user_id?: string;
@@ -15,6 +17,9 @@ export interface Medicine {
   unit: string;
   minStockAlert: number;
   schedules: string[];
+  // Frequência e data de início do ciclo (compatível com registros antigos)
+  frequency?: MedicineFrequency;
+  startDate?: string; // "YYYY-MM-DD"
   // Cálculo inteligente baseado na primeira dose
   firstDoseTime?: string; // ex: "09:30"
   frequencyIntervalHours?: number; // ex: 8, 12, 24, 6

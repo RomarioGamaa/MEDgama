@@ -8,11 +8,11 @@ import {
   TextInput,
   TouchableWithoutFeedback,
   Keyboard,
-  Alert,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Medicine } from '../types';
 import { Sanitizer } from '../security/sanitizer';
+import { showPlatformAlert } from '../utils/platformAlert';
 
 interface RestockModalProps {
   visible: boolean;
@@ -41,7 +41,7 @@ export const RestockModal: React.FC<RestockModalProps> = ({
   const handleSave = () => {
     const qty = Sanitizer.cleanPositiveInt(amountStr, 1, 10000, 0);
     if (qty <= 0) {
-      Alert.alert('Quantidade Inválida', 'Por favor informe uma quantidade válida maior que zero.');
+      showPlatformAlert('Quantidade Inválida', 'Por favor informe uma quantidade válida maior que zero.');
       return;
     }
 

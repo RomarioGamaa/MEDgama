@@ -7,16 +7,23 @@ import {
   TouchableOpacity,
   TextInput,
   ScrollView,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Switch,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Medicine, MedicineType, MedicineOrigin } from '../types';
-import { MEDICINE_COLORS, MEDICINE_TYPES } from '../utils/helpers';
+import { Medicine, MedicineType, MedicineOrigin, MedicineFrequency } from '../types';
+import {
+  MEDICINE_COLORS,
+  MEDICINE_TYPES,
+  getTodayDateString,
+  resolveMedicineFrequency,
+  getMedicineStartDate,
+  parseYMDToLocalDate,
+} from '../utils/helpers';
 import { Sanitizer } from '../security/sanitizer';
 import { ScheduleCalculator } from '../utils/scheduleCalculator';
+import { showPlatformAlert } from '../utils/platformAlert';
 
 interface MedicineModalProps {
   visible: boolean;
@@ -43,6 +50,8 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
   const [schedules, setSchedules] = useState<string[]>(['08:00']);
   const [firstDoseTime, setFirstDoseTime] = useState<string>('08:00');
   const [selectedInterval, setSelectedInterval] = useState<number | null>(null);
+  const [frequency, setFrequency] = useState<MedicineFrequency>('daily');
+  const [startDate, setStartDate] = useState<string>(getTodayDateString());
   const [newTimeInput, setNewTimeInput] = useState('');
 
   // Campos de Controle de Farmácia / SUS / Tratamento Contínuo
@@ -66,6 +75,8 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
       setSchedules(medicine.schedules && medicine.schedules.length > 0 ? medicine.schedules : ['08:00']);
       setFirstDoseTime(medicine.firstDoseTime || (medicine.schedules && medicine.schedules[0]) || '08:00');
       setSelectedInterval(medicine.frequencyIntervalHours || null);
+      setFrequency(resolveMedicineFrequency(medicine));
+      setStartDate(getMedicineStartDate(medicine));
       setIsContinuousTreatment(Boolean(medicine.isContinuousTreatment));
       setOrigin(medicine.origin || 'private');
       setDispenseCycleDays(medicine.dispenseCycleDays || 30);
@@ -83,7 +94,9 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
       setInstructions('');
       setSchedules(['08:00']);
       setFirstDoseTime('08:00');
-      setSelectedInterval(null);
+      setSelectedInterval(24);
+      setFrequency('daily');
+      setStartDate(getTodayDateString());
       setNewTimeInput('');
       setIsContinuousTreatment(false);
       setOrigin('private');
@@ -107,31 +120,56 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
     if (!Sanitizer.isValidTime(baseTime)) {
       baseTime = '08:00';
       setFirstDoseTime('08:00');
+    } else {
+      baseTime = Sanitizer.formatTime(baseTime);
+      setFirstDoseTime(baseTime);
     }
 
     const calculated = ScheduleCalculator.calculateScheduleFromFirstDose(baseTime, intervalHours);
     setSchedules(calculated);
     setSelectedInterval(intervalHours);
+    setFrequency(intervalHours < 24 ? 'interval' : 'daily');
+  };
+
+  // Seleção de frequências longas (Semanal, Mensal, Trimestral)
+  const handleSelectPeriodicFrequency = (freq: 'weekly' | 'monthly' | 'quarterly') => {
+    let baseTime = firstDoseTime.trim();
+    if (!Sanitizer.isValidTime(baseTime)) {
+      baseTime = '08:00';
+      setFirstDoseTime('08:00');
+    } else {
+      baseTime = Sanitizer.formatTime(baseTime);
+      setFirstDoseTime(baseTime);
+    }
+
+    setFrequency(freq);
+    setSelectedInterval(null);
+    setSchedules([baseTime]);
+    if (!Sanitizer.isValidDate(startDate)) {
+      setStartDate(getTodayDateString());
+    }
   };
 
   const handleSetCurrentTimeAsFirstDose = () => {
     const now = ScheduleCalculator.getCurrentTimeStr();
     setFirstDoseTime(now);
-    if (selectedInterval) {
+    if (selectedInterval && (frequency === 'daily' || frequency === 'interval')) {
       const calculated = ScheduleCalculator.calculateScheduleFromFirstDose(now, selectedInterval);
       setSchedules(calculated);
+    } else if (frequency === 'weekly' || frequency === 'monthly' || frequency === 'quarterly') {
+      setSchedules([now]);
     }
   };
 
   const handleAddCustomTime = () => {
     const trimmed = newTimeInput.trim();
     if (!Sanitizer.isValidTime(trimmed)) {
-      Alert.alert('Horário Inválido', 'Digite o horário no formato HH:mm válido (ex: 14:30 ou 08:00)');
+      showPlatformAlert('Horário Inválido', 'Digite o horário no formato HH:mm válido (ex: 14:30 ou 08:00)');
       return;
     }
     const formatted = Sanitizer.formatTime(trimmed);
     if (schedules.includes(formatted)) {
-      Alert.alert('Horário já cadastrado', 'Este horário já está na lista deste medicamento.');
+      showPlatformAlert('Horário já cadastrado', 'Este horário já está na lista deste medicamento.');
       return;
     }
     setSchedules([...schedules, formatted].sort());
@@ -140,7 +178,7 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
 
   const handleRemoveTime = (timeToRemove: string) => {
     if (schedules.length === 1) {
-      Alert.alert('Atenção', 'O medicamento deve possuir pelo menos 1 horário para os lembretes.');
+      showPlatformAlert('Atenção', 'O medicamento deve possuir pelo menos 1 horário para os lembretes.');
       return;
     }
     setSchedules(schedules.filter(t => t !== timeToRemove));
@@ -159,20 +197,47 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
     }
   };
 
+  const getPeriodicHelperText = (): string => {
+    const parsed = parseYMDToLocalDate(startDate);
+    if (!parsed) return 'Informe a data de início no formato AAAA-MM-DD.';
+    const day = parsed.getDate();
+    const weekdayNames = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+    const weekday = weekdayNames[parsed.getDay()];
+    const formattedBR = startDate.split('-').reverse().join('/');
+
+    if (frequency === 'weekly') {
+      return `Será exibido toda ${weekday} a partir de ${formattedBR}.`;
+    }
+    if (frequency === 'monthly') {
+      return `Será exibido todo dia ${day} de cada mês a partir de ${formattedBR}.`;
+    }
+    if (frequency === 'quarterly') {
+      return `Será exibido a cada 3 meses no dia ${day} a partir de ${formattedBR}.`;
+    }
+    return '';
+  };
+
   const handleSave = () => {
     const cleanedName = Sanitizer.cleanText(name, 80);
     const cleanedDosage = Sanitizer.cleanDosage(dosage);
 
     if (!cleanedName) {
-      Alert.alert('Campo Obrigatório', 'Por favor informe o nome do medicamento.');
+      showPlatformAlert('Campo Obrigatório', 'Por favor informe o nome do medicamento.');
       return;
     }
     if (!cleanedDosage) {
-      Alert.alert('Campo Obrigatório', 'Por favor informe a dosagem (ex: 50mg, 10ml, 1 cp).');
+      showPlatformAlert('Campo Obrigatório', 'Por favor informe a dosagem (ex: 50mg, 10ml, 1 cp).');
       return;
     }
     if (schedules.length === 0) {
-      Alert.alert('Horários', 'Adicione pelo menos um horário de lembrete.');
+      showPlatformAlert('Horários', 'Adicione pelo menos um horário de lembrete.');
+      return;
+    }
+    if (
+      (frequency === 'weekly' || frequency === 'monthly' || frequency === 'quarterly') &&
+      !Sanitizer.isValidDate(startDate)
+    ) {
+      showPlatformAlert('Data de Início Inválida', 'Informe a data de início do ciclo no formato AAAA-MM-DD (ex: 2026-12-18).');
       return;
     }
 
@@ -182,6 +247,7 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
 
     const savedMedicine: Medicine = {
       id: medicine ? medicine.id : `med-${Date.now()}`,
+      user_id: medicine?.user_id,
       name: cleanedName,
       dosage: cleanedDosage,
       type,
@@ -192,8 +258,10 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
       minStockAlert: minAlertNum,
       instructions: instructions ? Sanitizer.cleanInstructions(instructions) : undefined,
       schedules: schedules.sort(),
+      frequency,
+      startDate: Sanitizer.isValidDate(startDate) ? startDate : getTodayDateString(),
       firstDoseTime: Sanitizer.isValidTime(firstDoseTime) ? Sanitizer.formatTime(firstDoseTime) : undefined,
-      frequencyIntervalHours: selectedInterval || undefined,
+      frequencyIntervalHours: (frequency === 'daily' || frequency === 'interval') ? (selectedInterval || undefined) : undefined,
       active: medicine ? medicine.active : true,
       isContinuousTreatment,
       origin,
@@ -349,34 +417,101 @@ export const MedicineModal: React.FC<MedicineModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              <Text style={[styles.label, { marginTop: 10 }]}>Selecione o intervalo de frequência:</Text>
+              <Text style={[styles.label, { marginTop: 10 }]}>Frequência Diária / Intervalos:</Text>
               <View style={styles.intervalGrid}>
                 {[
                   { hours: 24, label: '24h (1x ao dia)' },
                   { hours: 12, label: '12 em 12h' },
                   { hours: 8, label: '8 em 8h' },
                   { hours: 6, label: '6 em 6h' },
-                ].map(opt => (
-                  <TouchableOpacity
-                    key={opt.hours}
-                    style={[
-                      styles.intervalChip,
-                      selectedInterval === opt.hours && styles.intervalChipActive,
-                    ]}
-                    onPress={() => handleApplyIntervalCalculation(opt.hours)}
-                    activeOpacity={0.8}
-                  >
-                    <Text
+                ].map(opt => {
+                  const isActive =
+                    (frequency === 'daily' || frequency === 'interval') &&
+                    selectedInterval === opt.hours;
+                  return (
+                    <TouchableOpacity
+                      key={opt.hours}
                       style={[
-                        styles.intervalChipText,
-                        selectedInterval === opt.hours && styles.intervalChipTextActive,
+                        styles.intervalChip,
+                        isActive && styles.intervalChipActive,
                       ]}
+                      onPress={() => handleApplyIntervalCalculation(opt.hours)}
+                      activeOpacity={0.8}
                     >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Text
+                        style={[
+                          styles.intervalChipText,
+                          isActive && styles.intervalChipTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
+
+              <Text style={[styles.label, { marginTop: 12 }]}>Ciclos Semanais, Mensais ou Trimestrais:</Text>
+              <View style={styles.intervalGrid}>
+                {[
+                  { id: 'weekly' as const, label: '1x por semana' },
+                  { id: 'monthly' as const, label: '1x por mês' },
+                  { id: 'quarterly' as const, label: 'A cada 3 meses' },
+                ].map(opt => {
+                  const isActive = frequency === opt.id;
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      style={[
+                        styles.intervalChip,
+                        isActive && styles.intervalChipActive,
+                      ]}
+                      onPress={() => handleSelectPeriodicFrequency(opt.id)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.intervalChipText,
+                          isActive && styles.intervalChipTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Data de Início do Ciclo */}
+              <View style={[styles.firstDoseRow, { marginTop: 12 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Data de início do tratamento:</Text>
+                  <TextInput
+                    style={styles.firstDoseInput}
+                    value={startDate}
+                    onChangeText={setStartDate}
+                    placeholder="AAAA-MM-DD (ex: 2026-12-18)"
+                    placeholderTextColor="#94A3B8"
+                    maxLength={10}
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={styles.nowBtn}
+                  onPress={() => setStartDate(getTodayDateString())}
+                  activeOpacity={0.8}
+                >
+                  <MaterialCommunityIcons name="calendar-today" size={16} color="#0284C7" />
+                  <Text style={styles.nowBtnText}>Hoje</Text>
+                </TouchableOpacity>
+              </View>
+
+              {(frequency === 'weekly' || frequency === 'monthly' || frequency === 'quarterly') && (
+                <View style={styles.periodicInfoBanner}>
+                  <MaterialCommunityIcons name="calendar-sync" size={15} color="#0369A1" />
+                  <Text style={styles.periodicInfoText}>{getPeriodicHelperText()}</Text>
+                </View>
+              )}
             </View>
 
             {/* Lista dos Horários Atuais */}
@@ -796,6 +931,22 @@ const styles = StyleSheet.create({
   },
   intervalChipTextActive: {
     color: '#FFFFFF',
+  },
+  periodicInfoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E0F2FE',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 10,
+    gap: 8,
+  },
+  periodicInfoText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#0369A1',
+    fontWeight: '600',
   },
   stockCard: {
     backgroundColor: '#FFFFFF',

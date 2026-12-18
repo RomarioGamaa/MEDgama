@@ -6,12 +6,12 @@ import {
   ScrollView,
   TouchableOpacity,
   Switch,
-  Alert,
   TextInput,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { PinLockService, PinState } from '../security/pinLock';
 import { StorageService } from '../services/storage';
+import { showPlatformAlert } from '../utils/platformAlert';
 
 interface SecurityViewProps {
   pinState: PinState;
@@ -31,68 +31,67 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
 
   const handleSaveNewPin = async () => {
     if (newPin.length !== 4 || !/^\d{4}$/.test(newPin)) {
-      Alert.alert('PIN Inválido', 'O PIN deve ser composto exatamente por 4 números.');
+      showPlatformAlert('PIN Inválido', 'O PIN deve ser composto exatamente por 4 números.');
       return;
     }
     if (newPin !== confirmPin) {
-      Alert.alert('Erro', 'Os PINs digitados não coincidem.');
+      showPlatformAlert('Erro', 'Os PINs digitados não coincidem.');
       return;
     }
 
     const ok = await PinLockService.setPin(newPin);
     if (ok) {
-      Alert.alert('Sucesso', 'Bloqueio por PIN ativado com sucesso! O MedGama agora está protegido.');
+      showPlatformAlert('Sucesso', 'Bloqueio por PIN ativado com sucesso! O MedGama agora está protegido.');
       setNewPin('');
       setConfirmPin('');
       setIsConfiguringPin(false);
       onRefreshPinState();
     } else {
-      Alert.alert('Erro', 'Não foi possível salvar o PIN.');
+      showPlatformAlert('Erro', 'Não foi possível salvar o PIN.');
     }
   };
 
   const handleDisablePin = async () => {
     if (currentPinToDisable.length !== 4) {
-      Alert.alert('Atenção', 'Digite o PIN atual de 4 dígitos para desativar.');
+      showPlatformAlert('Atenção', 'Digite o PIN atual de 4 dígitos para desativar.');
       return;
     }
 
     const ok = await PinLockService.disablePin(currentPinToDisable);
     if (ok) {
-      Alert.alert('PIN Desativado', 'A proteção por PIN foi removida.');
+      showPlatformAlert('PIN Desativado', 'A proteção por PIN foi removida.');
       setCurrentPinToDisable('');
       onRefreshPinState();
     } else {
-      Alert.alert('PIN Incorreto', 'O PIN informado não confere.');
+      showPlatformAlert('PIN Incorreto', 'O PIN informado não confere.');
     }
   };
 
   const handleExportBackup = async () => {
     try {
-      const data = await StorageService.exportBackup();
-      Alert.alert(
+      await StorageService.exportBackup();
+      showPlatformAlert(
         'Backup Criptografado Gerado!',
-        'O backup assinado digitalmente foi gerado com sucesso para garantir a segurança dos seus dados.',
-        [{ text: 'OK' }]
+        'O backup assinado digitalmente foi gerado com sucesso para garantir a segurança dos seus dados.'
       );
     } catch {
-      Alert.alert('Erro', 'Não foi possível exportar os dados.');
+      showPlatformAlert('Erro', 'Não foi possível exportar os dados.');
     }
   };
 
   const handleImportBackup = async () => {
     if (!backupText.trim()) {
-      Alert.alert('Atenção', 'Cole o texto do backup antes de restaurar.');
+      showPlatformAlert('Atenção', 'Cole o texto do backup antes de restaurar.');
       return;
     }
 
     const res = await StorageService.importBackup(backupText.trim());
     if (res.success) {
-      Alert.alert('Sucesso', res.message);
+      showPlatformAlert('Sucesso', res.message);
       setBackupText('');
       setShowBackupImport(false);
     } else {
-      Alert.alert('Erro de Segurança', res.message);
+      showPlatformAlert('Erro de Segurança', res.message);
     }
   };
 

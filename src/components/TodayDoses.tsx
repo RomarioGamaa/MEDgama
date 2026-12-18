@@ -5,12 +5,18 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Alert,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Medicine, DoseRecord } from '../types';
-import { getTodayDateString, MEDICINE_TYPES } from '../utils/helpers';
+import {
+  getTodayDateString,
+  MEDICINE_TYPES,
+  isMedicineScheduledForDate,
+  resolveMedicineFrequency,
+  getFrequencyLabel,
+} from '../utils/helpers';
 import { ScheduleCalculator } from '../utils/scheduleCalculator';
+import { confirmPlatformAction } from '../utils/platformAlert';
 
 interface TodayDosesProps {
   medicines: Medicine[];
@@ -65,9 +71,11 @@ export const TodayDoses: React.FC<TodayDosesProps> = ({
   }
 
   const doseItems: ScheduledDoseItem[] = [];
-  const activeMedicines = medicines.filter(m => m.active);
+  const scheduledMedicines = medicines.filter(
+    m => m.active && isMedicineScheduledForDate(m, selectedDate)
+  );
 
-  activeMedicines.forEach(med => {
+  scheduledMedicines.forEach(med => {
     (med.schedules || []).forEach(time => {
       const recordId = `${med.id}_${selectedDate}_${time}`;
       const record = doseRecords.find(r => r.id === recordId);
@@ -98,16 +106,12 @@ export const TodayDoses: React.FC<TodayDosesProps> = ({
     const realTime = ScheduleCalculator.getCurrentTimeStr();
 
     if (med.currentStock <= 0) {
-      Alert.alert(
+      confirmPlatformAction(
         'Estoque Esgotado!',
         `Você não possui mais ${med.name} no estoque. Deseja registrar a dose mesmo assim?`,
-        [
-          { text: 'Cancelar', style: 'cancel' },
-          {
-            text: 'Confirmar',
-            onPress: () => processTakeDose(med, scheduledTime, realTime),
-          },
-        ]
+        () => processTakeDose(med, scheduledTime, realTime),
+        'Confirmar',
+        false
       );
       return;
     }
@@ -127,16 +131,12 @@ export const TodayDoses: React.FC<TodayDosesProps> = ({
       const interval = med.frequencyIntervalHours || Math.round(24 / med.schedules.length);
       const newCalculatedSchedules = ScheduleCalculator.calculateScheduleFromFirstDose(realTime, interval);
 
-      Alert.alert(
+      confirmPlatformAction(
         'Dose Registrada com Diferença de Horário',
         `Você tomou a dose às ${realTime} (agendada para às ${scheduledTime}). Deseja recalcular os próximos horários deste medicamento a cada ${interval} horas a partir das ${realTime}?`,
-        [
-          { text: 'Manter Horários Fixos', style: 'cancel' },
-          {
-            text: 'Recalcular Próximos',
-            onPress: () => onRecalculateSchedules(med, newCalculatedSchedules),
-          },
-        ]
+        () => onRecalculateSchedules(med, newCalculatedSchedules),
+        'Recalcular Próximos',
+        false
       );
     }
   };
@@ -276,13 +276,20 @@ export const TodayDoses: React.FC<TodayDosesProps> = ({
                     </View>
 
                     <View style={styles.medDetails}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                         <Text style={[styles.medName, isTaken && styles.textMuted]}>
                           {medicine.name}
                         </Text>
                         {medicine.origin === 'sus' && (
                           <View style={styles.susTag}>
                             <Text style={styles.susTagText}>SUS</Text>
+                          </View>
+                        )}
+                        {(resolveMedicineFrequency(medicine) === 'weekly' ||
+                          resolveMedicineFrequency(medicine) === 'monthly' ||
+                          resolveMedicineFrequency(medicine) === 'quarterly') && (
+                          <View style={styles.cycleTag}>
+                            <Text style={styles.cycleTagText}>{getFrequencyLabel(medicine)}</Text>
                           </View>
                         )}
                       </View>
@@ -632,6 +639,17 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 9,
     fontWeight: '800',
+  },
+  cycleTag: {
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  cycleTagText: {
+    color: '#6D28D9',
+    fontSize: 10,
+    fontWeight: '700',
   },
   textMuted: {
     color: '#475569',

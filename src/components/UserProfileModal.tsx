@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
+  Platform,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { AuthUser } from '../types';
@@ -28,33 +29,61 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 }) => {
   if (!user) return null;
 
-  const handleSignOut = () => {
-    Alert.alert(
-      'Sair da Conta',
-      'Deseja realmente sair da sua conta no MEDgama? Seus dados salvos no aparelho continuarão preservados.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Sair',
-          style: 'destructive',
-          onPress: async () => {
-            await AuthService.signOut();
-            onLogout();
-            onClose();
+  const handleSignOut = async () => {
+    const executeLogout = async () => {
+      try {
+        await AuthService.signOut();
+      } catch (err) {
+        console.warn('Erro ao deslogar:', err);
+      }
+      onLogout();
+      onClose();
+    };
+
+    if (Platform.OS === 'web') {
+      const confirmed = typeof window !== 'undefined'
+        ? window.confirm('Deseja realmente sair da sua conta no MEDgama? Seus dados salvos continuarão preservados.')
+        : true;
+      if (confirmed) {
+        await executeLogout();
+      }
+    } else {
+      Alert.alert(
+        'Sair da Conta',
+        'Deseja realmente sair da sua conta no MEDgama? Seus dados salvos continuarão preservados.',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Sair',
+            style: 'destructive',
+            onPress: executeLogout,
           },
-        },
-      ]
-    );
+        ]
+      );
+    }
   };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
+        {/* Backdrop interativo para fechar ao clicar fora (Web e Mobile) */}
+        <TouchableOpacity
+          style={StyleSheet.absoluteFill}
+          activeOpacity={1}
+          onPress={onClose}
+          accessibilityLabel="Fechar modal"
+        />
+
         <View style={styles.modalBox}>
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Perfil do Usuário</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              activeOpacity={0.7}
+              accessibilityLabel="Fechar"
+            >
               <MaterialCommunityIcons name="close" size={20} color="#64748B" />
             </TouchableOpacity>
           </View>
@@ -98,10 +127,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </View>
           </View>
 
-          {/* Ação: se for convidado, convida a cadastrar */}
+          {/* Ação: se for convidado, convida a cadastrar/conectar */}
           {user.isGuest ? (
             <TouchableOpacity
               style={styles.connectAccountBtn}
+              activeOpacity={0.7}
               onPress={() => {
                 onClose();
                 onOpenAuth();
@@ -112,8 +142,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </TouchableOpacity>
           ) : null}
 
-          {/* Logout */}
-          <TouchableOpacity style={styles.logoutBtn} onPress={handleSignOut}>
+          {/* Botão Sair da Conta */}
+          <TouchableOpacity
+            style={styles.logoutBtn}
+            activeOpacity={0.7}
+            onPress={handleSignOut}
+          >
             <MaterialCommunityIcons name="logout" size={18} color="#DC2626" />
             <Text style={styles.logoutText}>Sair da Conta</Text>
           </TouchableOpacity>
@@ -130,6 +164,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+    zIndex: 1000,
   },
   modalBox: {
     backgroundColor: '#FFFFFF',
@@ -142,6 +177,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 12,
     elevation: 6,
+    zIndex: 1001,
   },
   header: {
     flexDirection: 'row',
@@ -161,6 +197,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
     justifyContent: 'center',
     alignItems: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   profileSection: {
     alignItems: 'center',
@@ -221,6 +258,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     gap: 8,
     marginBottom: 10,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   connectAccountText: {
     color: '#FFFFFF',
@@ -235,6 +273,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: 12,
     gap: 6,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   logoutText: {
     color: '#DC2626',

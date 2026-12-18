@@ -1,7 +1,12 @@
 {
-    "buildCommand": "npx expo export -p web",
-    "outputDirectory": "dist",
-    "rewrites": [
-      { "source": "/(.*)", "destination": "/index.html" }
-    ]
-  }
+  "framework": null,
+  "installCommand": "npm install",
+  "buildCommand": "npx expo export -p web",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/((?!_expo/|assets/|favicon\\.ico|favicon\\.png).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
